@@ -15,6 +15,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pandas as pd
 import streamlit as st
 
+from catalogos import (
+    codigo_pais,
+    etiqueta_pais,
+    formatear_porcentaje,
+    opciones_pais,
+    pais_desde_etiqueta,
+    parsear_porcentaje,
+    regimen_aplicable,
+)
 from db import get_conn, init_db
 from engine.calculator import calcular_todo
 from engine.cap_ix_fisica import ADVERTENCIA_FUNDAMENTO_LEGAL, calcular_cap_ix_otros_ingresos
@@ -451,110 +460,676 @@ with tab1:
 # Tab 2: entidades extranjeras (REFIPRES / transparencia)
 # ---------------------------------------------------------------------
 with tab2:
+    # -----------------------------------------------------------------
+    # Estilo propio de esta página.
+    #
+    # La idea que ordena el diseño: una entidad extranjera no es un
+    # registro, es un desenlace legal. Los Arts. 4-A, 4-B y 176 forman una
+    # cascada donde cada escalón corta el siguiente, así que el color y la
+    # jerarquía de la página codifican en qué escalón cayó cada entidad, en
+    # vez de decorarla. Los códigos —artículo de ley, ISO de país,
+    # porcentaje— van en monoespaciada porque son códigos, no prosa.
+    # -----------------------------------------------------------------
     st.markdown(
-        "Entidades o figuras jurídicas extranjeras en las que el contribuyente participa "
-        "(fondos, holdings, fideicomisos, etc.) — para el análisis de transparencia "
-        "(Art. 4-A/4-B) y REFIPRES (Art. 176-178)."
+        """
+        <style>
+        @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+
+        .ent-seccion {
+            font-family: 'Sora', sans-serif;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: #6B8A80;
+            margin: 0.2rem 0 0.7rem 0;
+        }
+
+        /* ---- Tarjeta de entidad ---- */
+        .ent-card {
+            display: flex;
+            align-items: stretch;
+            gap: 0;
+            background: #FFFFFF;
+            border: 1px solid #E2EDE9;
+            border-radius: 12px;
+            margin-bottom: 0.55rem;
+            overflow: hidden;
+        }
+        .ent-card.activa {
+            border-color: #12A587;
+            box-shadow: 0 0 0 3px rgba(18, 165, 135, 0.12);
+        }
+        .ent-acento { width: 5px; flex-shrink: 0; }
+        .ent-cuerpo {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 0.8rem;
+            padding: 0.85rem 1.1rem;
+        }
+        .ent-nombre {
+            font-family: 'Sora', sans-serif;
+            font-weight: 700;
+            font-size: 1rem;
+            color: #0E2A24;
+            line-height: 1.25;
+        }
+        .ent-lugar {
+            font-size: 0.82rem;
+            color: #5A7268;
+            margin-top: 0.15rem;
+        }
+        .ent-iso {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: #12A587;
+            background: #EAF7F3;
+            padding: 0.08rem 0.34rem;
+            border-radius: 4px;
+            margin-left: 0.3rem;
+        }
+        .ent-derecha {
+            display: flex;
+            align-items: center;
+            gap: 1.1rem;
+        }
+        .ent-part {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 1.05rem;
+            font-weight: 600;
+            color: #0E2A24;
+            text-align: right;
+            line-height: 1.1;
+        }
+        .ent-part small {
+            display: block;
+            font-family: 'Public Sans', sans-serif;
+            font-size: 0.66rem;
+            font-weight: 500;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: #8AA39A;
+            margin-top: 0.1rem;
+        }
+        .ent-chip {
+            font-size: 0.73rem;
+            font-weight: 600;
+            padding: 0.28rem 0.62rem;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        .ent-chip-art {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 0.68rem;
+            opacity: 0.75;
+            margin-left: 0.3rem;
+        }
+
+        /* ---- La ruta fiscal: la cascada 4-A -> 4-B -> 176 ---- */
+        .ruta {
+            border: 1px solid #E2EDE9;
+            border-radius: 12px;
+            padding: 1rem 1.15rem 0.55rem 1.15rem;
+            background: #FBFDFC;
+        }
+        .ruta-titulo {
+            font-family: 'Sora', sans-serif;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: #6B8A80;
+            margin-bottom: 0.85rem;
+        }
+        .ruta-paso { display: flex; gap: 0.7rem; }
+        .ruta-riel { display: flex; flex-direction: column; align-items: center; width: 18px; flex-shrink: 0; }
+        .ruta-punto {
+            width: 11px; height: 11px; border-radius: 50%;
+            border: 2px solid #CBDDD7; background: #FFFFFF;
+            margin-top: 0.28rem; flex-shrink: 0;
+        }
+        .ruta-linea { width: 2px; flex: 1; background: #CBDDD7; min-height: 22px; align-self: stretch; }
+        .ruta-texto { padding-bottom: 0.75rem; }
+        .ruta-preg {
+            font-size: 0.86rem;
+            font-weight: 600;
+            color: #33463F;
+            line-height: 1.35;
+        }
+        .ruta-res {
+            font-size: 0.79rem;
+            color: #6B8A80;
+            margin-top: 0.12rem;
+            line-height: 1.4;
+        }
+        .ruta-paso.omitido .ruta-preg { color: #AFC2BB; font-weight: 500; }
+        .ruta-paso.omitido .ruta-res { color: #C2D2CC; }
+        .ruta-paso.activo .ruta-punto { border-width: 3px; transform: scale(1.25); }
+        .ruta-paso.activo .ruta-preg { color: #0E2A24; }
+        .ruta-desenlace {
+            margin-top: 0.35rem;
+            padding: 0.85rem 1rem;
+            border-radius: 10px;
+            line-height: 1.5;
+        }
+        .ruta-desenlace strong {
+            font-family: 'Sora', sans-serif;
+            font-size: 0.98rem;
+            display: block;
+            line-height: 1.3;
+        }
+        .ruta-desenlace .art {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            opacity: 0.7;
+            margin-bottom: 0.15rem;
+        }
+        .ruta-conse { font-size: 0.82rem; opacity: 0.9; margin-top: 0.3rem; }
+
+        .ent-subseccion {
+            font-family: 'Sora', sans-serif;
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: #8AA39A;
+            margin: 1.1rem 0 0.1rem 0;
+            padding-top: 0.75rem;
+            border-top: 1px solid #EEF5F3;
+        }
+
+        /* ---- Panel de datos que llegan por carga ---- */
+        .carga-panel {
+            border: 1px dashed #CBDDD7;
+            border-radius: 12px;
+            padding: 0.9rem 1.1rem;
+            background: #FBFDFC;
+        }
+        .carga-fila {
+            display: flex; justify-content: space-between; align-items: baseline;
+            padding: 0.34rem 0;
+            border-bottom: 1px solid #EEF5F3;
+        }
+        .carga-fila:last-child { border-bottom: 0; }
+        .carga-et { font-size: 0.82rem; color: #5A7268; }
+        .carga-val {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 0.86rem; font-weight: 600; color: #0E2A24;
+        }
+        .carga-val.vacio { color: #B9CBC4; font-weight: 400; }
+
+        /* ---- Estado vacío ---- */
+        .ent-vacio {
+            border: 1px dashed #CBDDD7;
+            border-radius: 14px;
+            padding: 2.2rem 1.5rem;
+            text-align: center;
+            background: #FBFDFC;
+        }
+        .ent-vacio-titulo {
+            font-family: 'Sora', sans-serif;
+            font-weight: 700; font-size: 1.05rem; color: #0E2A24;
+            margin-bottom: 0.3rem;
+        }
+        .ent-vacio-texto { font-size: 0.88rem; color: #6B8A80; max-width: 46ch; margin: 0 auto; line-height: 1.55; }
+        </style>
+        """,
+        unsafe_allow_html=True,
     )
+
+    # Color por régimen. No es paleta decorativa: cada uno marca un desenlace
+    # legal distinto, y el azul de 4-A es el mismo que la app ya usa para
+    # "persona moral mexicana", porque significa exactamente eso.
+    COLOR_REGIMEN = {
+        "4A":    {"fondo": "#E8EDF9", "texto": "#1E3A8A", "acento": "#1E3A8A"},
+        "4B":    {"fondo": "#FBF0E2", "texto": "#8A4B09", "acento": "#B45309"},
+        "opaca": {"fondo": "#F6E9F2", "texto": "#7C2D68", "acento": "#7C2D68"},
+    }
+
+    def _chip_regimen(reg) -> str:
+        c = COLOR_REGIMEN[reg.clave]
+        return (
+            f"<span class='ent-chip' style='background:{c['fondo']};color:{c['texto']}'>"
+            f"{reg.titulo}<span class='ent-chip-art'>{reg.articulo.replace(' LISR','')}</span></span>"
+        )
+
+    st.markdown(
+        "Entidades o figuras jurídicas extranjeras en las que participa el contribuyente "
+        "—fondos, holdings, fideicomisos, sociedades operativas—. De cada una, este catálogo "
+        "guarda sólo lo que define **su régimen**; las cifras financieras llegan por la carga "
+        "de archivos."
+    )
+
     entidades_df = pd.read_sql_query(
-        "SELECT * FROM entidades_extranjeras WHERE contribuyente_id = ?",
+        "SELECT * FROM entidades_extranjeras WHERE contribuyente_id = ? ORDER BY nombre",
         conn, params=(contribuyente_id,),
     )
-    cols_entidad = [
-        "nombre", "pais_residencia", "es_transparente_fiscal",
-        "tiene_sede_direccion_efectiva_en_mexico", "porcentaje_participacion",
-        "ingresos_totales_entidad_mxn", "ingresos_pasivos_entidad_mxn",
-        "deducciones_autorizadas_entidad_mxn", "ingresos_fuente_mexicana_entidad_mxn",
-        "impuesto_pagado_extranjero_entidad_mxn", "tasa_efectiva_extranjera",
-    ]
-    st.caption(
-        "Deja 'tasa_efectiva_extranjera' vacío para que se aproxime como impuesto pagado / utilidad fiscal."
-    )
-    edited_ent = st.data_editor(
-        entidades_df[cols_entidad] if not entidades_df.empty else pd.DataFrame(columns=cols_entidad),
-        num_rows="dynamic",
-        key="editor_entidades",
-        use_container_width=True,
-    )
-    if st.button("Guardar entidades extranjeras"):
-        conn.execute("DELETE FROM entidades_extranjeras WHERE contribuyente_id = ?", (contribuyente_id,))
-        for _, r in edited_ent.iterrows():
-            if pd.isna(r.get("nombre")):
-                continue
-            conn.execute(
-                "INSERT INTO entidades_extranjeras "
-                "(contribuyente_id, nombre, pais_residencia, es_transparente_fiscal, "
-                "tiene_sede_direccion_efectiva_en_mexico, porcentaje_participacion, "
-                "ingresos_totales_entidad_mxn, ingresos_pasivos_entidad_mxn, "
-                "deducciones_autorizadas_entidad_mxn, ingresos_fuente_mexicana_entidad_mxn, "
-                "impuesto_pagado_extranjero_entidad_mxn, tasa_efectiva_extranjera) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    contribuyente_id, r["nombre"], r["pais_residencia"],
-                    bool(r.get("es_transparente_fiscal") or False),
-                    bool(r.get("tiene_sede_direccion_efectiva_en_mexico") or False),
-                    float(r.get("porcentaje_participacion") or 0),
-                    float(r.get("ingresos_totales_entidad_mxn") or 0),
-                    float(r.get("ingresos_pasivos_entidad_mxn") or 0),
-                    float(r.get("deducciones_autorizadas_entidad_mxn") or 0),
-                    float(r.get("ingresos_fuente_mexicana_entidad_mxn") or 0),
-                    float(r.get("impuesto_pagado_extranjero_entidad_mxn") or 0),
-                    None if pd.isna(r.get("tasa_efectiva_extranjera")) else float(r.get("tasa_efectiva_extranjera")),
+
+    # Modo de la pantalla: lista / crear / editar una entidad concreta.
+    if "ent_modo" not in st.session_state:
+        st.session_state.ent_modo = "lista"
+    if "ent_editando" not in st.session_state:
+        st.session_state.ent_editando = None
+
+    # -----------------------------------------------------------------
+    # Portafolio
+    # -----------------------------------------------------------------
+    if entidades_df.empty:
+        st.markdown(
+            "<div class='ent-vacio'>"
+            "<div class='ent-vacio-titulo'>Todavía no hay entidades registradas</div>"
+            "<div class='ent-vacio-texto'>Registra la primera para determinar si se le aplica "
+            "el Art. 4-A, el 4-B o el análisis de REFIPRES. Bastan cuatro datos: nombre, país, "
+            "y las dos preguntas que definen el régimen.</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown("<div class='ent-seccion'>Portafolio de entidades</div>", unsafe_allow_html=True)
+        for fila in entidades_df.itertuples():
+            reg = regimen_aplicable(
+                bool(fila.tiene_sede_direccion_efectiva_en_mexico),
+                bool(fila.es_transparente_fiscal),
+            )
+            c = COLOR_REGIMEN[reg.clave]
+            iso = codigo_pais(fila.pais_residencia)
+            iso_html = f"<span class='ent-iso'>{iso}</span>" if iso else ""
+            part = formatear_porcentaje(fila.porcentaje_participacion) or "—"
+            activa = " activa" if st.session_state.ent_editando == fila.id else ""
+            st.markdown(
+                f"<div class='ent-card{activa}'>"
+                f"  <div class='ent-acento' style='background:{c['acento']}'></div>"
+                f"  <div class='ent-cuerpo'>"
+                f"    <div>"
+                f"      <div class='ent-nombre'>{fila.nombre}</div>"
+                f"      <div class='ent-lugar'>{fila.pais_residencia or 'Sin país'}{iso_html}</div>"
+                f"    </div>"
+                f"    <div class='ent-derecha'>"
+                f"      <div class='ent-part'>{part}<small>Participación</small></div>"
+                f"      {_chip_regimen(reg)}"
+                f"    </div>"
+                f"  </div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("")
+
+    # -----------------------------------------------------------------
+    # Selector + alta
+    # -----------------------------------------------------------------
+    col_sel, col_btn = st.columns([3, 1])
+    with col_sel:
+        opciones_ent = ["—"] + [
+            f"{r.nombre}" for r in entidades_df.itertuples()
+        ] if not entidades_df.empty else ["—"]
+        idx_actual = 0
+        if st.session_state.ent_editando is not None and not entidades_df.empty:
+            nombres = entidades_df["nombre"].tolist()
+            fila_act = entidades_df[entidades_df["id"] == st.session_state.ent_editando]
+            if not fila_act.empty:
+                idx_actual = nombres.index(fila_act.iloc[0]["nombre"]) + 1
+        sel_editar = st.selectbox(
+            "Selecciona una entidad para editar sus datos",
+            opciones_ent,
+            index=idx_actual,
+            key="ent_selector",
+            disabled=entidades_df.empty,
+        )
+    with col_btn:
+        st.markdown("<div style='height:1.85rem'></div>", unsafe_allow_html=True)
+        if st.button("Crear entidad extranjera", key="btn_nueva_entidad", width="stretch"):
+            st.session_state.ent_modo = "crear"
+            st.session_state.ent_editando = None
+            st.rerun()
+
+    if sel_editar != "—" and not entidades_df.empty:
+        id_sel = int(entidades_df[entidades_df["nombre"] == sel_editar].iloc[0]["id"])
+        if st.session_state.ent_editando != id_sel:
+            st.session_state.ent_editando = id_sel
+            st.session_state.ent_modo = "editar"
+            st.rerun()
+    elif sel_editar == "—" and st.session_state.ent_modo == "editar":
+        st.session_state.ent_editando = None
+        st.session_state.ent_modo = "lista"
+
+    # -----------------------------------------------------------------
+    # Formulario vertical — alta y edición comparten el mismo cuerpo
+    # -----------------------------------------------------------------
+    if st.session_state.ent_modo in ("crear", "editar"):
+        es_alta = st.session_state.ent_modo == "crear"
+        actual = None
+        if not es_alta:
+            filas = entidades_df[entidades_df["id"] == st.session_state.ent_editando]
+            if filas.empty:
+                st.session_state.ent_modo = "lista"
+                st.session_state.ent_editando = None
+                st.rerun()
+            actual = filas.iloc[0]
+
+        st.markdown("---")
+        st.markdown(
+            f"<div class='ent-seccion'>{'Nueva entidad extranjera' if es_alta else 'Editando ' + actual['nombre']}</div>",
+            unsafe_allow_html=True,
+        )
+
+        col_form, col_ruta = st.columns([1.15, 1], gap="large")
+
+        with col_form:
+            nombre_ent = st.text_input(
+                "Nombre de la entidad",
+                value="" if es_alta else str(actual["nombre"] or ""),
+                key="f_ent_nombre",
+                placeholder="Razón social como aparece en su acta constitutiva",
+            )
+
+            pais_guardado = "" if es_alta else str(actual["pais_residencia"] or "")
+            # El primer elemento es un marcador de posición: sin él, el
+            # selector arrancaría en el primer país alfabético y se podría
+            # guardar "Afganistán" sin que nadie lo eligiera.
+            SIN_PAIS = "— Selecciona el país —"
+            lista_paises = [SIN_PAIS] + opciones_pais(incluir=pais_guardado)
+            idx_pais = 0
+            if pais_guardado:
+                etiqueta_actual = etiqueta_pais(pais_guardado)
+                if etiqueta_actual in lista_paises:
+                    idx_pais = lista_paises.index(etiqueta_actual)
+            pais_ent = st.selectbox(
+                "País de residencia",
+                lista_paises,
+                index=idx_pais,
+                key="f_ent_pais",
+                help="País conforme a cuya legislación está constituida. Escribe para buscar.",
+            )
+
+            st.markdown(
+                "<div class='ent-subseccion'>Las dos preguntas que definen el régimen</div>",
+                unsafe_allow_html=True,
+            )
+
+            sede_mx = st.checkbox(
+                "Tiene su administración principal o sede de dirección efectiva en México",
+                value=False if es_alta else bool(actual["tiene_sede_direccion_efectiva_en_mexico"]),
+                key="f_ent_sede",
+                help=(
+                    "Art. 4-A LISR. Si se marca, la entidad tributa como persona moral "
+                    "residente en México y queda fuera del análisis de 4-B y de REFIPRES."
                 ),
             )
-        conn.commit()
-        st.success("Entidades guardadas.")
-        st.rerun()
 
-    st.markdown("---")
-    st.markdown("#### Gastos itemizados por entidad (opcional)")
-    st.caption(
-        "Captura aquí el detalle de gastos/deducciones de una entidad ya guardada (sueldos, renta, "
-        "honorarios, depreciación, intereses pagados, etc.). Al guardar, el total sustituye "
-        "automáticamente el campo 'deducciones_autorizadas_entidad_mxn' de esa entidad."
-    )
-    entidades_actuales = pd.read_sql_query(
-        "SELECT id, nombre FROM entidades_extranjeras WHERE contribuyente_id = ? ORDER BY id",
-        conn, params=(contribuyente_id,),
-    )
-    if entidades_actuales.empty:
-        st.info("Guarda al menos una entidad arriba para poder itemizar sus gastos.")
-    else:
-        entidad_sel_nombre = st.selectbox(
-            "Entidad", entidades_actuales["nombre"].tolist(), key="sel_entidad_gastos"
-        )
-        entidad_sel_id = int(
-            entidades_actuales.loc[entidades_actuales["nombre"] == entidad_sel_nombre, "id"].iloc[0]
-        )
-        gastos_df = pd.read_sql_query(
-            "SELECT categoria, monto_mxn, descripcion FROM gastos_entidad WHERE entidad_id = ?",
-            conn, params=(entidad_sel_id,),
-        )
-        edited_gastos = st.data_editor(
-            gastos_df if not gastos_df.empty else pd.DataFrame(columns=["categoria", "monto_mxn", "descripcion"]),
-            num_rows="dynamic",
-            key=f"editor_gastos_{entidad_sel_id}",
-            use_container_width=True,
-        )
-        if st.button("Guardar gastos de esta entidad"):
-            conn.execute("DELETE FROM gastos_entidad WHERE entidad_id = ?", (entidad_sel_id,))
-            total_gastos = 0.0
-            for _, r in edited_gastos.iterrows():
-                if pd.isna(r.get("categoria")):
-                    continue
-                monto = float(r.get("monto_mxn") or 0)
-                conn.execute(
-                    "INSERT INTO gastos_entidad (entidad_id, categoria, monto_mxn, descripcion) VALUES (?, ?, ?, ?)",
-                    (entidad_sel_id, r["categoria"], monto, r.get("descripcion", "")),
-                )
-                total_gastos += monto
-            conn.execute(
-                "UPDATE entidades_extranjeras SET deducciones_autorizadas_entidad_mxn = ? WHERE id = ?",
-                (round(total_gastos, 2), entidad_sel_id),
+            transparente = st.checkbox(
+                "Es fiscalmente transparente en su país de constitución",
+                value=False if es_alta else bool(actual["es_transparente_fiscal"]),
+                key="f_ent_transp",
+                disabled=sede_mx,
+                help=(
+                    "Art. 4-B LISR. Se desactiva cuando hay sede de dirección efectiva en "
+                    "México, porque en ese supuesto la transparencia ya no se evalúa."
+                ),
             )
-            conn.commit()
-            st.success(f"Gastos guardados. Deducciones autorizadas actualizadas a ${total_gastos:,.2f} MXN.")
-            st.rerun()
+            if sede_mx and transparente:
+                st.caption(
+                    "La transparencia quedó sin efecto: con sede de dirección efectiva en "
+                    "México manda el Art. 4-A."
+                )
+
+            st.markdown("<div style='height:0.4rem'></div>", unsafe_allow_html=True)
+
+            part_texto = st.text_input(
+                "Porcentaje de participación",
+                value="" if es_alta else formatear_porcentaje(actual["porcentaje_participacion"]),
+                key="f_ent_part",
+                placeholder="35%",
+                help=(
+                    "Acepta 35 o 35%. Este catálogo simplifica a un solo porcentaje lo que el "
+                    "Art. 177 resuelve en seis fracciones distintas; para participación "
+                    "variable durante el ejercicio o control indirecto, recalcúlalo aparte."
+                ),
+            )
+            pct = parsear_porcentaje(part_texto)
+            if pct.error:
+                st.error(pct.error)
+            elif pct.ambiguo:
+                st.warning(
+                    f"Se guardará como **{pct.texto_interpretado}**, leído al pie de la letra. "
+                    f"Si querías decir **{pct.alternativa_pct:g}%**, escribe "
+                    f"`{pct.alternativa_pct:g}` o `{pct.alternativa_pct:g}%`."
+                )
+            elif pct.fraccion is not None:
+                st.caption(f"Se guardará como **{pct.texto_interpretado}** ({pct.fraccion:.4f}).")
+
+        # ---- Signature: la ruta fiscal, viva mientras se captura ----
+        with col_ruta:
+            transp_efectiva = transparente and not sede_mx
+            reg = regimen_aplicable(sede_mx, transp_efectiva)
+            c = COLOR_REGIMEN[reg.clave]
+
+            pasos = [
+                (
+                    "¿Sede de dirección efectiva en México?",
+                    "Sí — tributa como residente mexicana" if sede_mx else "No — se sigue evaluando",
+                    "activo" if sede_mx else "",
+                ),
+                (
+                    "¿Transparente en su país?",
+                    ("No se evalúa: manda el Art. 4-A" if sede_mx
+                     else ("Sí — acumula la utilidad directamente" if transp_efectiva
+                           else "No — es una entidad opaca")),
+                    "omitido" if sede_mx else ("activo" if transp_efectiva else ""),
+                ),
+                (
+                    "¿Cae en régimen fiscal preferente?",
+                    ("No se evalúa: la entidad no llega hasta aquí"
+                     if (sede_mx or transp_efectiva)
+                     else "Pendiente: requiere los datos financieros de la entidad"),
+                    "omitido" if (sede_mx or transp_efectiva) else "activo",
+                ),
+            ]
+
+            html = ["<div class='ruta'><div class='ruta-titulo'>Ruta fiscal</div>"]
+            for i, (pregunta, respuesta, estado) in enumerate(pasos):
+                ultimo = i == len(pasos) - 1
+                linea = "" if ultimo else "<div class='ruta-linea'></div>"
+                borde = f"border-color:{c['acento']}" if estado == "activo" else ""
+                html.append(
+                    f"<div class='ruta-paso {estado}'>"
+                    f"  <div class='ruta-riel'>"
+                    f"    <div class='ruta-punto' style='{borde}'></div>{linea}"
+                    f"  </div>"
+                    f"  <div class='ruta-texto'>"
+                    f"    <div class='ruta-preg'>{pregunta}</div>"
+                    f"    <div class='ruta-res'>{respuesta}</div>"
+                    f"  </div>"
+                    f"</div>"
+                )
+            html.append(
+                f"<div class='ruta-desenlace' style='background:{c['fondo']};color:{c['texto']}'>"
+                f"<div class='art'>{reg.articulo}</div>"
+                f"<strong>{reg.titulo}</strong>"
+                f"<div class='ruta-conse'>{reg.consecuencia}</div>"
+                f"</div></div>"
+            )
+            st.markdown("".join(html), unsafe_allow_html=True)
+
+        # ---- Guardar / cancelar / eliminar ----
+        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+        pais_elegido = pais_desde_etiqueta(pais_ent) if pais_ent != SIN_PAIS else ""
+        puede_guardar_ent = bool(nombre_ent.strip()) and bool(pais_elegido) and pct.error == ""
+        cg1, cg2, cg3 = st.columns([1.1, 1, 3])
+
+        with cg1:
+            if st.button(
+                "Guardar entidad" if not es_alta else "Crear entidad",
+                key="btn_guardar_entidad", type="primary",
+                disabled=not puede_guardar_ent, width="stretch",
+            ):
+                valores = (
+                    nombre_ent.strip(),
+                    pais_elegido,
+                    int(bool(transparente and not sede_mx)),
+                    int(bool(sede_mx)),
+                    float(pct.fraccion or 0.0),
+                )
+                if es_alta:
+                    conn.execute(
+                        "INSERT INTO entidades_extranjeras "
+                        "(contribuyente_id, nombre, pais_residencia, es_transparente_fiscal, "
+                        "tiene_sede_direccion_efectiva_en_mexico, porcentaje_participacion) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (contribuyente_id, *valores),
+                    )
+                    mensaje = f"Entidad **{nombre_ent.strip()}** creada."
+                else:
+                    # UPDATE, no DELETE + INSERT: conserva el id y con él los
+                    # gastos itemizados y todo lo cargado desde archivos.
+                    conn.execute(
+                        "UPDATE entidades_extranjeras SET "
+                        "  nombre = ?, pais_residencia = ?, es_transparente_fiscal = ?, "
+                        "  tiene_sede_direccion_efectiva_en_mexico = ?, porcentaje_participacion = ? "
+                        "WHERE id = ?",
+                        (*valores, int(st.session_state.ent_editando)),
+                    )
+                    mensaje = f"Cambios guardados en **{nombre_ent.strip()}**."
+                conn.commit()
+                st.session_state.ent_modo = "lista"
+                st.session_state.ent_editando = None
+                st.success(mensaje)
+                st.rerun()
+
+        with cg2:
+            if st.button("Cancelar", key="btn_cancelar_entidad", width="stretch"):
+                st.session_state.ent_modo = "lista"
+                st.session_state.ent_editando = None
+                st.rerun()
+
+        if not es_alta:
+            with st.expander("Eliminar esta entidad"):
+                n_gastos_ent = conn.execute(
+                    "SELECT COUNT(*) FROM gastos_entidad WHERE entidad_id = ?",
+                    (int(st.session_state.ent_editando),),
+                ).fetchone()[0]
+                st.warning(
+                    f"Se borrará **{actual['nombre']}** y sus **{n_gastos_ent}** partidas de "
+                    "gasto itemizado, incluidas las que hayan llegado por carga de archivos. "
+                    "No se puede deshacer."
+                )
+                if st.text_input(
+                    "Escribe el nombre de la entidad para confirmar", key="f_ent_confirmar_borrado"
+                ) == actual["nombre"]:
+                    if st.button("Eliminar definitivamente", key="btn_borrar_entidad"):
+                        conn.execute(
+                            "DELETE FROM entidades_extranjeras WHERE id = ?",
+                            (int(st.session_state.ent_editando),),
+                        )
+                        conn.commit()
+                        st.session_state.ent_modo = "lista"
+                        st.session_state.ent_editando = None
+                        st.rerun()
+
+        # -------------------------------------------------------------
+        # Datos que NO se capturan aquí: llegan por carga de archivos
+        # -------------------------------------------------------------
+        if not es_alta:
+            st.markdown("---")
+            st.markdown(
+                "<div class='ent-seccion'>Cifras de la entidad · llegan por carga de archivos</div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                "Estos importes no se capturan a mano: salen de la pestaña 6, al cargar el "
+                "estado de cuenta o los estados financieros de la entidad. Se muestran aquí "
+                "sólo para que veas qué tan completa está antes de calcular."
+            )
+
+            campos_carga = [
+                ("Ingresos totales", actual["ingresos_totales_entidad_mxn"], "MXN"),
+                ("Ingresos pasivos", actual["ingresos_pasivos_entidad_mxn"], "MXN"),
+                ("Deducciones autorizadas", actual["deducciones_autorizadas_entidad_mxn"], "MXN"),
+                ("Ingresos de fuente mexicana", actual["ingresos_fuente_mexicana_entidad_mxn"], "MXN"),
+                ("Impuesto pagado en el extranjero", actual["impuesto_pagado_extranjero_entidad_mxn"], "MXN"),
+                ("Tasa efectiva extranjera", actual["tasa_efectiva_extranjera"], "%"),
+            ]
+            filas_html = []
+            for etiqueta, valor, unidad in campos_carga:
+                if valor is None or (isinstance(valor, float) and pd.isna(valor)) or not valor:
+                    val_html = "<span class='carga-val vacio'>sin cargar</span>"
+                elif unidad == "%":
+                    val_html = f"<span class='carga-val'>{float(valor) * 100:,.2f}%</span>"
+                else:
+                    val_html = f"<span class='carga-val'>{float(valor):,.2f}</span>"
+                filas_html.append(
+                    f"<div class='carga-fila'><span class='carga-et'>{etiqueta}</span>{val_html}</div>"
+                )
+            utilidad = float(actual["ingresos_totales_entidad_mxn"] or 0) - float(
+                actual["deducciones_autorizadas_entidad_mxn"] or 0
+            )
+            filas_html.append(
+                f"<div class='carga-fila'><span class='carga-et'><strong>Utilidad fiscal</strong></span>"
+                f"<span class='carga-val'>{utilidad:,.2f}</span></div>"
+            )
+            st.markdown(
+                "<div class='carga-panel'>" + "".join(filas_html) + "</div>", unsafe_allow_html=True
+            )
+
+            # ---- Gastos itemizados de esta entidad ----
+            st.markdown("<div style='height:0.9rem'></div>", unsafe_allow_html=True)
+            st.markdown(
+                "<div class='ent-seccion'>Gastos itemizados</div>", unsafe_allow_html=True
+            )
+            st.caption(
+                "Detalle de las deducciones de esta entidad. Aquí aparecen tanto las partidas "
+                "cargadas desde un estado de cuenta como las que captures a mano. Al guardar, "
+                "la suma sustituye el renglón de deducciones autorizadas de arriba."
+            )
+            gastos_df = pd.read_sql_query(
+                "SELECT categoria, monto_mxn, descripcion FROM gastos_entidad "
+                "WHERE entidad_id = ? ORDER BY monto_mxn DESC",
+                conn, params=(int(st.session_state.ent_editando),),
+            )
+            editado_gastos = st.data_editor(
+                gastos_df if not gastos_df.empty
+                else pd.DataFrame(columns=["categoria", "monto_mxn", "descripcion"]),
+                num_rows="dynamic",
+                key=f"editor_gastos_{st.session_state.ent_editando}",
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "categoria": st.column_config.TextColumn("Categoría"),
+                    "monto_mxn": st.column_config.NumberColumn("Monto (MXN)", format="%.2f"),
+                    "descripcion": st.column_config.TextColumn("Descripción"),
+                },
+            )
+            if st.button("Guardar gastos de esta entidad", key="btn_guardar_gastos_ent"):
+                eid = int(st.session_state.ent_editando)
+                conn.execute("DELETE FROM gastos_entidad WHERE entidad_id = ?", (eid,))
+                total_gastos = 0.0
+                for _, rg in editado_gastos.iterrows():
+                    if pd.isna(rg.get("categoria")) or not str(rg.get("categoria")).strip():
+                        continue
+                    monto_g = float(rg.get("monto_mxn") or 0)
+                    conn.execute(
+                        "INSERT INTO gastos_entidad (entidad_id, categoria, monto_mxn, descripcion) "
+                        "VALUES (?, ?, ?, ?)",
+                        (eid, str(rg["categoria"]).strip(), monto_g, rg.get("descripcion") or ""),
+                    )
+                    total_gastos += monto_g
+                conn.execute(
+                    "UPDATE entidades_extranjeras SET deducciones_autorizadas_entidad_mxn = ? "
+                    "WHERE id = ?",
+                    (round(total_gastos, 2), eid),
+                )
+                conn.commit()
+                st.success(
+                    f"Gastos guardados. Deducciones autorizadas ahora son "
+                    f"{total_gastos:,.2f} MXN."
+                )
+                st.rerun()
 
 # ---------------------------------------------------------------------
 # Tab 3: ganancias de capital

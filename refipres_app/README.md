@@ -64,6 +64,8 @@ refipres_app/
 ├── app.py              # Interfaz Streamlit (multi-cliente, captura, cálculo, reporte)
 ├── db.py                # Persistencia SQLite (clientes, ingresos, entidades, gastos,
 │                        #   ganancias de capital, ajuste por inflación)
+├── catalogos.py          # Catálogo ISO de países, captura de porcentajes y la cascada
+│                        #   de régimen 4-A / 4-B / 176 que ordena la pantalla de entidades
 ├── extractor.py          # Lectura semi-automática de Excel/PDF (siempre con revisión manual)
 ├── movimientos.py        # Lectura GENÉRICA de estados de cuenta a nivel de movimiento,
 │                        #   con conciliación contra los totales del propio documento
@@ -265,6 +267,46 @@ el capítulo que corresponda al tipo de ingreso).
   confirmarse para el caso concreto antes de presentarse.
   - El impuesto extranjero retenido sobre el dividendo se calcula aparte (no se
     resta del ingreso acumulable) para alimentar el acreditamiento del Art. 5.
+
+## Catálogo de entidades extranjeras
+
+La pantalla de entidades captura **sólo lo que define el régimen** de cada una:
+nombre, país (catálogo ISO 3166-1), las dos preguntas de los Arts. 4-A y 4-B, y el
+porcentaje de participación. Las cifras financieras —ingresos, deducciones, impuesto
+pagado, tasa efectiva— no se capturan a mano: llegan por la carga de archivos y se
+muestran en la ficha de la entidad como sólo lectura, para ver qué tan completa está
+antes de calcular.
+
+### La cascada es la pantalla
+
+Los tres artículos no son opciones paralelas, son escalones que se cortan entre sí:
+si hay sede de dirección efectiva en México manda el **Art. 4-A** y la entidad deja
+de analizarse bajo 4-B y bajo REFIPRES; sólo si no la hay se pregunta por la
+transparencia (**Art. 4-B**); y sólo si tampoco es transparente la entidad es opaca y
+entra a los **Arts. 176-178**.
+
+Esa cascada gobierna la interfaz, no sólo el cálculo: la casilla de transparencia se
+deshabilita al marcar sede en México, y un panel de "ruta fiscal" muestra en vivo
+—mientras se captura— en qué escalón cayó la entidad y cuáles quedaron sin evaluar.
+`catalogos.regimen_aplicable` implementa esa cascada y hay una prueba que verifica
+que **no contradiga** a `engine.refipres.clasificar_entidad`: si algún día divergen,
+las pruebas fallan.
+
+### Porcentaje de participación
+
+El campo acepta `35` y `35%` por igual, y siempre devuelve en pantalla cómo interpretó
+lo capturado. Un valor entre 0 y 1 sin signo de porcentaje —`0.35`— se lee al pie de
+la letra como 0.35% y se marca como ambiguo, ofreciendo la otra lectura (35%). No se
+adivina en ninguna de las dos direcciones: un error de factor 100 aquí se arrastra
+hasta el ingreso gravable del Art. 177.
+
+### Editar no destruye
+
+El guardado de una entidad es un `UPDATE` sobre su `id`. La versión anterior de esta
+pantalla borraba todas las entidades del contribuyente y las reinsertaba en cada
+guardado, lo que cambiaba sus `id` y arrastraba en cascada sus gastos itemizados y
+todo lo cargado desde estados de cuenta. Borrar una entidad ahora es una acción
+aparte, explícita, que pide escribir su nombre para confirmar.
 
 ## Carga de estados de cuenta
 
