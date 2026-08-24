@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pandas as pd
 import streamlit as st
 
+from acceso import aviso_demo, modo_demo, verificar_acceso
 from catalogos import (
     codigo_pais,
     etiqueta_pais,
@@ -66,7 +67,23 @@ from report import generar_reporte_excel
 MESES_ES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 
 st.set_page_config(page_title="Rentia — Ingresos extranjeros y REFIPRES", page_icon="🌐", layout="wide")
+
+# La puerta va antes de init_db() y antes de dibujar nada: si no se concede el
+# acceso, la ejecución se detiene aquí y no se toca la base.
+if not verificar_acceso():
+    st.stop()
+
 init_db()
+
+if modo_demo():
+    from db import get_conn as _get_conn
+    from seed_demo import sembrar_si_esta_vacia
+
+    # Community Cloud borra el disco al reiniciar el contenedor, así que el
+    # escenario se vuelve a sembrar solo cuando la base amanece vacía.
+    _c = _get_conn()
+    sembrar_si_esta_vacia(_c)
+    _c.close()
 
 # ---------------------------------------------------------------------
 # Estilo visual — marca Rentia (tema + CSS)
@@ -283,6 +300,9 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+if modo_demo():
+    aviso_demo()
+
 st.warning(DISCLAIMER)
 
 

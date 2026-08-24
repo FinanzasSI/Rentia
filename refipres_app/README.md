@@ -64,6 +64,8 @@ refipres_app/
 ├── app.py              # Interfaz Streamlit (multi-cliente, captura, cálculo, reporte)
 ├── db.py                # Persistencia SQLite (clientes, ingresos, entidades, gastos,
 │                        #   ganancias de capital, ajuste por inflación)
+├── acceso.py             # Puerta por contraseña compartida (sólo donde se configura)
+├── seed_demo.py          # Escenario inventado para la instancia publicada
 ├── catalogos.py          # Catálogo ISO de países, captura de porcentajes y la cascada
 │                        #   de régimen 4-A / 4-B / 176 que ordena la pantalla de entidades
 ├── extractor.py          # Lectura semi-automática de Excel/PDF (siempre con revisión manual)
@@ -138,6 +140,53 @@ romper la app en la máquina del despacho sin que nadie haya tocado el código.
 La base SQLite se crea en `refipres_app/data/refipres.db`, en el disco local.
 **No se versiona en git** (está en `.gitignore`) porque contiene información
 fiscal de clientes. Para respaldarla basta con copiar ese archivo.
+
+## Instancia de demostración publicada
+
+Además del uso local, hay una configuración pensada para publicar la herramienta y
+recoger opiniones sin exponer información de clientes.
+
+### Cómo se enciende
+
+Todo depende de dos secretos, que **nunca** viven en el repositorio:
+
+```toml
+# .streamlit/secrets.toml  — en local; en Community Cloud va en Settings → Secrets
+password = "la-clave-que-compartas"
+demo = true
+```
+
+- **Sin `password`, no hay puerta.** Es deliberado: en la máquina del despacho la app
+  sigue abriendo directo, sin estorbar. La puerta sólo aparece donde se configura.
+- **Con `demo = true`**, la app siembra un escenario inventado cuando la base amanece
+  vacía y muestra un cintillo permanente advirtiendo que los datos no son reales y
+  que lo capturado no se conserva.
+
+`seed_demo.py` **nunca pisa una base que ya tenga datos**, así que ejecutarlo por
+error en local no borra el trabajo del despacho.
+
+### Qué trae el escenario de demostración
+
+Cuatro entidades elegidas para que se vean las tres rutas del análisis: una opaca en
+jurisdicción de baja imposición (REFIPRES), una LP estadounidense transparente
+(Art. 4-B), una sociedad española administrada desde México (Art. 4-A) y una opaca
+pero operativa y con impuesto alto (para ver un "no REFIPRE"). Más ingresos directos,
+gastos itemizados y una ganancia de capital, de modo que la pestaña 5 llegue a un
+resultado completo.
+
+### Los límites de esto — leer antes de publicar
+
+La puerta es **una contraseña compartida**: sin usuarios, sin roles y sin registro de
+quién entró. Alcanza para enseñar la herramienta a un grupo de revisores con datos
+inventados. **No alcanza para operar con información fiscal real en internet**; eso
+exigiría autenticación por usuario, cifrado en reposo y una base que no viva en el
+disco efímero del contenedor.
+
+Y ese es el otro límite: en Streamlit Community Cloud el disco se borra cada vez que
+el contenedor se reinicia, así que la base SQLite se vacía sola y el escenario se
+vuelve a sembrar. Para una demo es incluso conveniente —siempre amanece limpia— pero
+significa que **esa instancia no sirve para trabajar**, sólo para probar y opinar.
+El trabajo real sigue siendo local, con `Iniciar_Rentia.bat`.
 
 ## Resumen de las reglas implementadas (con cita legal)
 

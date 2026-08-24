@@ -4,6 +4,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# Secretos: contrasena de la instancia publicada. NUNCA se versiona.
+**/.streamlit/secrets.toml
+
 # Datos de clientes — NUNCA se versionan (informacion fiscal)
 refipres_app/data/
 *.db
