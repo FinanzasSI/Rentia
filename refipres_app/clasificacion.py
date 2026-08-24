@@ -254,6 +254,63 @@ def clasificar(movimientos: Iterable, reglas_usuario: Sequence[Regla] = ()) -> L
     return movs
 
 
+# ---------------------------------------------------------------------------
+# Persistencia de las reglas aprendidas
+# ---------------------------------------------------------------------------
+# Reciben la conexión como parámetro en vez de importar `db`, para que este
+# módulo se pueda probar sin base de datos.
+
+
+def cargar_reglas_usuario(conn, contribuyente_id: Optional[int] = None) -> List[Regla]:
+    """Reglas guardadas aplicables al contribuyente: las suyas y las globales
+    del despacho. Las específicas del cliente van primero, para que ganen."""
+    filas = conn.execute(
+        "SELECT patron, destino, categoria, tipo_ingreso, contribuyente_id "
+        "FROM reglas_clasificacion "
+        "WHERE contribuyente_id IS NULL OR contribuyente_id = ? "
+        "ORDER BY (contribuyente_id IS NULL), id DESC",
+        (contribuyente_id,),
+    ).fetchall()
+    return [
+        Regla(
+            patron=f["patron"],
+            destino=f["destino"],
+            categoria=f["categoria"] or "",
+            tipo_ingreso=f["tipo_ingreso"] or "",
+            origen="usuario",
+            sobre_clave=True,
+        )
+        for f in filas
+    ]
+
+
+def guardar_regla(
+    conn,
+    descripcion: str,
+    destino: str,
+    categoria: str = "",
+    tipo_ingreso: str = "",
+    contribuyente_id: Optional[int] = None,
+) -> bool:
+    """Convierte una clasificación manual en regla persistente. Devuelve True
+    si se guardó. Si ya existía una regla para ese comercio, la actualiza: la
+    última decisión del usuario es la que vale."""
+    regla = regla_desde_decision(descripcion, destino, categoria, tipo_ingreso)
+    if regla is None or destino == "sin_clasificar":
+        return False
+    conn.execute(
+        "INSERT INTO reglas_clasificacion "
+        "(contribuyente_id, patron, clave_comercio, destino, categoria, tipo_ingreso) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(contribuyente_id, clave_comercio) DO UPDATE SET "
+        "  patron=excluded.patron, destino=excluded.destino, "
+        "  categoria=excluded.categoria, tipo_ingreso=excluded.tipo_ingreso",
+        (contribuyente_id, regla.patron, clave_comercio(descripcion),
+         destino, categoria, tipo_ingreso),
+    )
+    return True
+
+
 @dataclass
 class ResumenClasificacion:
     ingresos_entidad: float = 0.0

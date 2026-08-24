@@ -65,6 +65,10 @@ refipres_app/
 ├── db.py                # Persistencia SQLite (clientes, ingresos, entidades, gastos,
 │                        #   ganancias de capital, ajuste por inflación)
 ├── extractor.py          # Lectura semi-automática de Excel/PDF (siempre con revisión manual)
+├── movimientos.py        # Lectura GENÉRICA de estados de cuenta a nivel de movimiento,
+│                        #   con conciliación contra los totales del propio documento
+├── clasificacion.py      # Reglas que mandan cada movimiento a ingreso/gasto/ignorar,
+│                        #   y aprenden de las correcciones del usuario
 ├── report.py             # Generación del reporte Excel con desglose y citas
 ├── engine/               # Motor de cálculo puro (sin dependencias de UI) — el corazón del sistema
 │   ├── models.py          # Contribuyente, IngresoFuenteExtranjera, EntidadExtranjera,
@@ -261,6 +265,65 @@ el capítulo que corresponda al tipo de ingreso).
   confirmarse para el caso concreto antes de presentarse.
   - El impuesto extranjero retenido sobre el dividendo se calcula aparte (no se
     resta del ingreso acumulable) para alimentar el acreditamiento del Art. 5.
+
+## Carga de estados de cuenta
+
+Hay dos lectores distintos, para dos problemas distintos:
+
+- **`extractor.py`** busca renglones que *ya son* ingresos de fuente extranjera, por
+  palabra clave (interest, dividend, royalty…). Sirve para un estado de cuenta de
+  broker, donde eso es exactamente lo que aparece.
+- **`movimientos.py` + `clasificacion.py`** leen **todos** los movimientos de
+  cualquier estado de cuenta (banco o tarjeta, PDF o CSV) y después los clasifican.
+  Es lo que hace falta para la cuenta de una entidad extranjera operativa, donde los
+  renglones son cobros a clientes y gastos, no intereses ni dividendos.
+
+### Conciliación: por qué se puede confiar en la lectura
+
+Un estado de cuenta trae sus propias sumas de control (saldo inicial, total de
+depósitos, total de retiros, saldo final). El lector las extrae y las compara contra
+lo que leyó. Si cuadra, lo dice; si no, informa la diferencia exacta en vez de
+presentar una lectura incompleta como si estuviera bien. Esa es la diferencia entre
+"creo que leí el PDF" y "leí 28 de 28 movimientos y la suma coincide al centavo con
+lo que declara el banco".
+
+Si el PDF es una **imagen escaneada** no hay texto que leer y haría falta OCR, que no
+está incluido: en ese caso hay que pedir el estado de cuenta en CSV.
+
+### Los cuatro destinos, y por qué `ignorar` es el más importante
+
+Cada movimiento va a `ingreso_entidad`, `gasto_entidad`, `ingreso_directo` o
+`ignorar`. Este último existe porque hay movimientos que **no son ni ingreso ni
+gasto**, y tratarlos como tales produce números equivocados:
+
+- El **pago de la tarjeta de crédito** que aparece en la cuenta de cheques es la
+  liquidación de un saldo, no un gasto. Los gastos reales están en el estado de
+  cuenta de esa tarjeta; si se cargan los dos documentos y el pago se trata como
+  gasto, el mismo dinero se deduce dos veces.
+- Un **depósito no es automáticamente ingreso acumulable**: puede ser un préstamo,
+  una aportación de capital o un traspaso entre cuentas propias.
+
+Lo que las reglas no reconocen queda como `sin_clasificar` y **bloquea el guardado**,
+en lugar de descartarse en silencio: un movimiento sin destino sería un ingreso o un
+gasto que se queda fuera del cálculo sin que nadie lo note.
+
+### Reglas que aprenden
+
+Cuando el usuario clasifica a mano un comercio que el catálogo no reconoció, la
+decisión se guarda en `reglas_clasificacion` y se aplica sola en el siguiente estado
+de cuenta. Las reglas del usuario ganan sobre el catálogo base, para que una
+corrección nunca sea revertida. El comercio se identifica por su nombre normalizado
+—"3180 Johnny Rockets Ho ••6358" → "johnny rockets ho"— así que la regla sigue
+funcionando aunque cambien el folio o el número de tarjeta.
+
+### Lo que un estado de cuenta no puede decir
+
+Un estado de cuenta bancario muestra **flujo de efectivo**, no resultado fiscal. Para
+determinar la utilidad de una entidad extranjera conforme a Título II hace falta su
+estado de resultados o su balanza de comprobación. Además, el análisis de REFIPRES
+necesita datos que ningún banco reporta: porcentaje de participación, si la entidad
+es transparente en su país de constitución, y el impuesto que pagó en el extranjero.
+Esos se capturan en la pestaña 2.
 
 ## Fuentes consultadas durante el desarrollo
 

@@ -44,6 +44,14 @@ from extractor import (
     plantilla_vacia,
     plantilla_vacia_ganancia_capital,
 )
+from movimientos import parsear_estado_cuenta_csv, parsear_estado_cuenta_pdf
+from clasificacion import (
+    ETIQUETA_DESTINO,
+    cargar_reglas_usuario,
+    clasificar,
+    guardar_regla,
+    resumir,
+)
 from report import generar_reporte_excel
 
 MESES_ES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
@@ -904,13 +912,292 @@ with tab6:
     tipo_carga = st.radio(
         "¿Qué quieres extraer?",
         [
+            "Estado de cuenta completo (banco o tarjeta) — movimiento por movimiento",
             "Ingresos directos — Excel (formato de plantilla)",
             "Ingresos directos — Estado de cuenta bancario/broker (PDF)",
             "Ganancias de capital — Estado de cuenta de broker (PDF, tabla de ganancias realizadas)",
         ],
     )
 
-    if tipo_carga == "Ingresos directos — Excel (formato de plantilla)":
+    if tipo_carga == "Estado de cuenta completo (banco o tarjeta) — movimiento por movimiento":
+        st.caption(
+            "Lee **todos** los movimientos del documento —no sólo los que traen una palabra "
+            "clave— y los concilia contra los totales que declara el propio estado de cuenta. "
+            "Sirve para la cuenta de cheques o la tarjeta de una entidad extranjera, donde los "
+            "renglones son cobros a clientes y gastos de operación, no intereses ni dividendos."
+        )
+        st.info(
+            "**Dos cosas que conviene tener presentes antes de cargar.** "
+            "El pago de la tarjeta de crédito que aparece en la cuenta de cheques **no es un "
+            "gasto**: es la liquidación de un saldo cuyos gastos reales están en el estado de "
+            "cuenta de esa tarjeta. Si cargas los dos documentos y lo tratas como gasto, el "
+            "mismo dinero se deduce dos veces — por eso se clasifica como *Ignorar*. "
+            "Del otro lado, un depósito no es automáticamente ingreso acumulable: puede ser un "
+            "préstamo, una aportación de capital o un traspaso entre cuentas propias."
+        )
+
+        archivo_ec = st.file_uploader(
+            "Estado de cuenta (PDF o CSV)", type=["pdf", "csv"], key="uploader_estado_cuenta"
+        )
+
+        col_a, col_b, col_c = st.columns(3)
+        with col_a:
+            moneda_ec = st.text_input("Moneda del documento", value="USD", key="ec_moneda")
+        with col_b:
+            tc_ec = st.number_input(
+                "Tipo de cambio a MXN", min_value=0.0, value=0.0, step=0.01, format="%.4f",
+                key="ec_tc",
+                help=(
+                    "Se usa para convertir a pesos los ingresos y gastos de la entidad, que el "
+                    "modelo guarda en MXN. Usa el tipo de cambio que corresponda conforme al "
+                    "Art. 20 CFF; si necesitas el TC de la fecha de cada movimiento, captura "
+                    "esas partidas en la pestaña 3 o 9 en vez de aquí."
+                ),
+            )
+        with col_c:
+            dia_mes = st.checkbox(
+                "Fechas en formato día/mes", value=False, key="ec_diames",
+                help=(
+                    "Márcalo si el banco escribe 04/05 como 4 de mayo. Sin marcar se lee como "
+                    "5 de abril (convención de EE.UU.)."
+                ),
+            )
+
+        if archivo_ec is not None:
+            resultado_ec = None
+            try:
+                datos_ec = archivo_ec.read()
+                if archivo_ec.name.lower().endswith(".csv"):
+                    resultado_ec = parsear_estado_cuenta_csv(
+                        datos_ec, anio_default=int(contrib_row["ejercicio_fiscal"])
+                    )
+                else:
+                    resultado_ec = parsear_estado_cuenta_pdf(
+                        datos_ec,
+                        anio_default=int(contrib_row["ejercicio_fiscal"]),
+                        dia_mes_primero=dia_mes,
+                    )
+            except Exception as e:
+                st.error(f"No se pudo leer el archivo: {e}")
+
+            if resultado_ec is not None and not resultado_ec.movimientos:
+                st.error(
+                    "No se reconoció ningún movimiento. Si el PDF es una imagen escaneada no "
+                    "tiene texto que leer y haría falta OCR, que no está incluido. Comprueba si "
+                    "puedes seleccionar el texto dentro del PDF; si no puedes, pide el estado de "
+                    "cuenta en CSV, que casi todos los bancos ofrecen."
+                )
+                resultado_ec = None
+
+            if resultado_ec is not None:
+                reglas_ec = cargar_reglas_usuario(conn, contribuyente_id)
+                clasificar(resultado_ec.movimientos, reglas_usuario=reglas_ec)
+
+                # --- Conciliación contra los totales del propio documento ----
+                conc = resultado_ec.conciliacion
+                if conc.cuadra:
+                    st.success("✅ " + " ".join(conc.mensajes))
+                elif conc.verificable:
+                    st.error(
+                        "⚠️ **La lectura no cuadra con los totales del documento.** "
+                        + " ".join(conc.mensajes)
+                        + " Revisa la lista antes de guardar: puede faltar un movimiento o "
+                        "haberse leído de más un renglón de resumen."
+                    )
+                else:
+                    st.warning("ℹ️ " + " ".join(conc.mensajes))
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Movimientos", len(resultado_ec.movimientos))
+                m2.metric(f"Entradas ({moneda_ec})", f"{resultado_ec.total_entradas:,.2f}")
+                m3.metric(f"Salidas ({moneda_ec})", f"{abs(resultado_ec.total_salidas):,.2f}")
+                m4.metric("Páginas leídas", resultado_ec.paginas or "—")
+
+                # --- Revisión movimiento por movimiento ----------------------
+                st.markdown("#### Revisa y corrige cada movimiento")
+                st.caption(
+                    "La columna **Destino** decide a dónde va cada renglón. Lo que quedó como "
+                    "*sin_clasificar* hay que resolverlo: no se puede guardar mientras quede "
+                    "alguno, porque un movimiento sin destino es un ingreso o un gasto que se "
+                    "quedaría fuera del cálculo sin que nadie lo note."
+                )
+
+                df_ec = pd.DataFrame(
+                    [
+                        {
+                            "fecha": m.fecha_iso or m.fecha_texto,
+                            "descripcion": m.descripcion,
+                            "monto": m.monto,
+                            "destino": m.destino,
+                            "categoria": m.categoria,
+                            "tipo_ingreso": m.tipo_ingreso,
+                            "regla": m.regla_aplicada or "—",
+                        }
+                        for m in resultado_ec.movimientos
+                    ]
+                )
+
+                editado_ec = st.data_editor(
+                    df_ec,
+                    key="editor_estado_cuenta",
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "monto": st.column_config.NumberColumn(
+                            "Monto", format="%.2f",
+                            help="Positivo = entrada de dinero. Negativo = salida.",
+                        ),
+                        "destino": st.column_config.SelectboxColumn(
+                            "Destino", options=list(ETIQUETA_DESTINO.keys()), required=True,
+                        ),
+                        "categoria": st.column_config.TextColumn("Categoría"),
+                        "tipo_ingreso": st.column_config.SelectboxColumn(
+                            "Tipo (sólo si es ingreso directo)",
+                            options=[""] + [t.value for t in TipoIngreso],
+                        ),
+                        "regla": st.column_config.TextColumn("Regla aplicada", disabled=True),
+                    },
+                )
+
+                pendientes_ec = int((editado_ec["destino"] == "sin_clasificar").sum())
+                if pendientes_ec:
+                    monto_pend = abs(
+                        editado_ec.loc[editado_ec["destino"] == "sin_clasificar", "monto"]
+                    ).sum()
+                    st.warning(
+                        f"Faltan **{pendientes_ec}** movimientos por clasificar "
+                        f"({monto_pend:,.2f} {moneda_ec}). Asígnales un destino para poder guardar."
+                    )
+
+                # --- Entidad extranjera a la que pertenece la cuenta ---------
+                st.markdown("#### ¿A qué entidad extranjera pertenece esta cuenta?")
+                entidades_ec_df = pd.read_sql_query(
+                    "SELECT id, nombre, pais_residencia FROM entidades_extranjeras "
+                    "WHERE contribuyente_id = ?",
+                    conn, params=(contribuyente_id,),
+                )
+                opciones_ent = ["➕ Crear entidad nueva"] + [
+                    f"{r.nombre} (id {r.id})" for r in entidades_ec_df.itertuples()
+                ]
+                sel_ent = st.selectbox("Entidad", opciones_ent, key="ec_entidad")
+                nombre_ent_nueva = ""
+                pais_ent_nueva = ""
+                if sel_ent == opciones_ent[0]:
+                    ce1, ce2 = st.columns(2)
+                    nombre_ent_nueva = ce1.text_input("Nombre de la entidad", key="ec_ent_nombre")
+                    pais_ent_nueva = ce2.text_input("País de residencia", key="ec_ent_pais")
+
+                aprender_ec = st.checkbox(
+                    "Recordar estas clasificaciones para los próximos estados de cuenta",
+                    value=True, key="ec_aprender",
+                    help=(
+                        "Guarda cada decisión como regla, para que el mismo comercio se "
+                        "clasifique solo la próxima vez."
+                    ),
+                )
+
+                if tc_ec <= 0:
+                    st.caption("⬆️ Captura el tipo de cambio a MXN para poder guardar.")
+
+                puede_guardar_ec = (
+                    pendientes_ec == 0
+                    and tc_ec > 0
+                    and (sel_ent != opciones_ent[0] or (nombre_ent_nueva and pais_ent_nueva))
+                )
+
+                if st.button(
+                    "Confirmar y guardar", key="btn_guardar_ec", disabled=not puede_guardar_ec
+                ):
+                    if sel_ent == opciones_ent[0]:
+                        cur = conn.execute(
+                            "INSERT INTO entidades_extranjeras "
+                            "(contribuyente_id, nombre, pais_residencia, es_transparente_fiscal) "
+                            "VALUES (?, ?, ?, 0)",
+                            (contribuyente_id, nombre_ent_nueva, pais_ent_nueva),
+                        )
+                        entidad_id_ec = cur.lastrowid
+                        pais_ec = pais_ent_nueva
+                    else:
+                        fila_ent = entidades_ec_df.iloc[opciones_ent.index(sel_ent) - 1]
+                        entidad_id_ec = int(fila_ent["id"])
+                        pais_ec = fila_ent["pais_residencia"]
+
+                    ingresos_ent_mxn = 0.0
+                    gastos_por_cat: dict = {}
+                    n_directos = 0
+                    n_reglas = 0
+
+                    for _, fila in editado_ec.iterrows():
+                        destino = fila["destino"]
+                        monto = float(fila["monto"] or 0)
+                        monto_mxn = round(abs(monto) * tc_ec, 2)
+
+                        if destino == "ingreso_entidad":
+                            ingresos_ent_mxn += monto_mxn
+                        elif destino == "gasto_entidad":
+                            cat = (fila["categoria"] or "Otros gastos").strip()
+                            gastos_por_cat[cat] = round(
+                                gastos_por_cat.get(cat, 0.0) + monto_mxn, 2
+                            )
+                        elif destino == "ingreso_directo":
+                            conn.execute(
+                                "INSERT INTO ingresos_extranjeros "
+                                "(contribuyente_id, pais_fuente, tipo_ingreso, "
+                                "monto_moneda_extranjera, moneda, tipo_cambio_dof, "
+                                "impuesto_pagado_extranjero_moneda_extranjera, descripcion) "
+                                "VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+                                (
+                                    contribuyente_id, pais_ec or "",
+                                    fila["tipo_ingreso"] or "otro",
+                                    abs(monto), moneda_ec, tc_ec,
+                                    f"{fila['fecha']} - {fila['descripcion']}"[:200],
+                                ),
+                            )
+                            n_directos += 1
+
+                        if aprender_ec and destino != "sin_clasificar":
+                            if guardar_regla(
+                                conn, fila["descripcion"], destino,
+                                categoria=fila["categoria"] or "",
+                                tipo_ingreso=fila["tipo_ingreso"] or "",
+                                contribuyente_id=contribuyente_id,
+                            ):
+                                n_reglas += 1
+
+                    for cat, monto_cat in gastos_por_cat.items():
+                        conn.execute(
+                            "INSERT INTO gastos_entidad "
+                            "(entidad_id, categoria, monto_mxn, descripcion) VALUES (?, ?, ?, ?)",
+                            (entidad_id_ec, cat, monto_cat,
+                             f"Cargado de {archivo_ec.name}"[:200]),
+                        )
+
+                    total_gastos_mxn = round(sum(gastos_por_cat.values()), 2)
+                    conn.execute(
+                        "UPDATE entidades_extranjeras SET "
+                        "  ingresos_totales_entidad_mxn = ingresos_totales_entidad_mxn + ?, "
+                        "  deducciones_autorizadas_entidad_mxn = "
+                        "      deducciones_autorizadas_entidad_mxn + ? "
+                        "WHERE id = ?",
+                        (round(ingresos_ent_mxn, 2), total_gastos_mxn, entidad_id_ec),
+                    )
+                    conn.commit()
+
+                    st.success(
+                        f"Guardado. Ingresos de la entidad +{ingresos_ent_mxn:,.2f} MXN · "
+                        f"{len(gastos_por_cat)} categorías de gasto por {total_gastos_mxn:,.2f} MXN · "
+                        f"{n_directos} ingresos directos · {n_reglas} reglas aprendidas."
+                    )
+                    st.info(
+                        "Falta lo que un estado de cuenta no puede decir: el porcentaje de "
+                        "participación, si la entidad es transparente en su país de "
+                        "constitución, y el impuesto que pagó en el extranjero. Captúralos en "
+                        "la pestaña 2 antes de calcular, o el análisis de REFIPRES saldrá "
+                        "sobre datos incompletos."
+                    )
+                    st.rerun()
+
+    elif tipo_carga == "Ingresos directos — Excel (formato de plantilla)":
         archivo = st.file_uploader("Archivo Excel (.xlsx)", type=["xlsx"], key="uploader_excel_ingresos")
         if archivo is not None:
             try:

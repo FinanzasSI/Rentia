@@ -145,6 +145,23 @@ def init_db() -> None:
             UNIQUE(contribuyente_id, fecha)
         );
 
+        -- Reglas de clasificación aprendidas: cuando el usuario clasifica a
+        -- mano un movimiento que el catálogo base no reconoció, la decisión se
+        -- guarda aquí y se aplica sola en el siguiente estado de cuenta.
+        -- `contribuyente_id` NULL = regla global del despacho (un comercio como
+        -- "Microsoft" se categoriza igual para todos los clientes).
+        CREATE TABLE IF NOT EXISTS reglas_clasificacion (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contribuyente_id INTEGER REFERENCES contribuyentes(id) ON DELETE CASCADE,
+            patron TEXT NOT NULL,
+            clave_comercio TEXT NOT NULL DEFAULT '',
+            destino TEXT NOT NULL,
+            categoria TEXT DEFAULT '',
+            tipo_ingreso TEXT DEFAULT '',
+            creada TEXT DEFAULT (datetime('now')),
+            UNIQUE(contribuyente_id, clave_comercio)
+        );
+
         CREATE TABLE IF NOT EXISTS inpc_mensual_tabla (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             contribuyente_id INTEGER NOT NULL REFERENCES contribuyentes(id) ON DELETE CASCADE,
