@@ -1,0 +1,21 @@
+# Entorno
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Datos de clientes — NUNCA se versionan (informacion fiscal)
+refipres_app/data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Archivos cargados / reportes generados
+*.xlsx
+*.xls
+!**/plantilla_*.xlsx
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
