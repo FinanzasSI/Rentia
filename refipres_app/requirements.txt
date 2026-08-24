@@ -1,5 +1,8 @@
-streamlit>=1.60
-pandas
-openpyxl
-pdfplumber
-pytest
+# Versiones fijadas al 24-ago-2026 (probadas con Python 3.11 en Windows).
+# Fijarlas evita que una actualizacion de Streamlit o pandas rompa la app
+# en la maquina del despacho sin que nadie haya tocado el codigo.
+streamlit==1.62.0
+pandas==3.0.5
+openpyxl==3.1.5
+pdfplumber==0.11.10
+pytest==9.1.1

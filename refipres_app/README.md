@@ -92,18 +92,46 @@ auditar y corregir sin tocar la aplicación web.
 
 ## Instalación y ejecución
 
+### Para el usuario final (doble clic)
+
+- **Windows**: doble clic en `Iniciar_Rentia.bat` (en la carpeta raíz del proyecto).
+- **Mac**: doble clic en `Iniciar_App.command`.
+
+La primera vez tarda 1-2 minutos porque prepara el entorno e instala las
+dependencias; después abre directo. El lanzador también crea la base de datos
+si todavía no existe.
+
+Requiere Python 3 instalado. En Windows, al instalarlo hay que marcar la casilla
+**"Add python.exe to PATH"**, o el lanzador no lo encontrará.
+
+### Para desarrollo
+
 ```bash
 cd refipres_app
-pip install -r requirements.txt
-python db.py              # crea la base de datos SQLite vacía
-streamlit run app.py      # abre la app en el navegador
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt   # Windows
+# source .venv/bin/activate && pip install -r requirements.txt  # Mac/Linux
+
+.venv\Scripts\python.exe db.py                    # crea la base de datos SQLite vacía
+.venv\Scripts\python.exe -m streamlit run app.py  # abre la app en el navegador
 ```
 
 Para correr las pruebas unitarias del motor de cálculo:
 
 ```bash
-pytest tests/ -v
+.venv\Scripts\python.exe -m pytest tests/ -v
 ```
+
+Las versiones de `requirements.txt` están **fijadas** a las probadas
+(Python 3.11 + Streamlit 1.62 + pandas 3.0.5, 24-ago-2026). No conviene
+"actualizarlas por actualizar": una versión nueva de Streamlit o pandas puede
+romper la app en la máquina del despacho sin que nadie haya tocado el código.
+
+### Dónde viven los datos
+
+La base SQLite se crea en `refipres_app/data/refipres.db`, en el disco local.
+**No se versiona en git** (está en `.gitignore`) porque contiene información
+fiscal de clientes. Para respaldarla basta con copiar ese archivo.
 
 ## Resumen de las reglas implementadas (con cita legal)
 
